@@ -16,5 +16,8 @@
   "bugs": {
     "url": "https://github.com/Beleebs/SecProg2026/issues"
   },
-  "homepage": "https://github.com/Beleebs/SecProg2026#readme"
+  "homepage": "https://github.com/Beleebs/SecProg2026#readme",
+  "dependencies": {
+    "express-rate-limit": "^8.7.5"
+  }
 }

@@ -7,6 +7,7 @@ import pg from 'pg';
 import jwt from 'jsonwebtoken'
 import multer from 'multer';
 import {unlink} from 'node:fs'
+import rateLimit from 'express-rate-limit'
 
 const {Pool} = pg;
 // grab things from the env file
@@ -38,6 +39,19 @@ const storage = multer.diskStorage({
     }
 })
 let upload = multer({dest: '/data/images/'})
+
+// login rate limiting for issue 1
+const dbLoginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+        res.status(429).json({
+            errors: 'Too many requests, please try later.'
+        });
+    }
+});
 
 async function authenticateToken(req, res, next) {
     const authHeader = req.headers.authorization;
@@ -134,7 +148,7 @@ app.post('/api/db-register',
         }
     });
 
-app.post('/api/db-login',
+app.post('/api/db-login', dbLoginLimiter, 
     [
         [
             body('email').isEmail(),
