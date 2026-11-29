@@ -41,8 +41,9 @@ const storage = multer.diskStorage({
 let upload = multer({dest: '/data/images/'})
 
 // login rate limiting for issue 1
-const dbLoginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
+// uses a 5 minute window, giving only 10 requests in each window
+const dbLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
     limit: 10,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
@@ -90,7 +91,7 @@ app.get('/api/me', authenticateToken, async (req, res) => {
     }
 });
 
-app.post('/api/db-register',
+app.post('/api/db-register', dbLimiter, 
     [
         [
             body('email').isEmail(),
@@ -148,7 +149,7 @@ app.post('/api/db-register',
         }
     });
 
-app.post('/api/db-login', dbLoginLimiter, 
+app.post('/api/db-login', dbLimiter, 
     [
         [
             body('email').isEmail(),
