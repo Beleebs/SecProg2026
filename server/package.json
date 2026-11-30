@@ -20,7 +20,7 @@
     "express-validator": "^7.3.2",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
     "file-system": "^2.2.2",
     "path": "^0.12.7",
     "file-type": "^22.3.0"
