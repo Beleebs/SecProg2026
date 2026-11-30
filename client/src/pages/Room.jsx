@@ -5,7 +5,7 @@ import Navbar from "../components/Navbar";
 import ArtCard from "../components/ArtCard";
 
 function Room() {
-    const { roomId } = useParams();
+    let { roomId } = useParams();
     const [roomData, setRoomData] = useState(null);
     const [roomError, setRoomError] = useState("");
     const [adjRooms, setAdjRooms] = useState(null);
@@ -33,7 +33,7 @@ function Room() {
             }
 
             try {
-                const body = {
+                let body = {
                     method: "POST",
                     headers: {
                         "Content-Type": "application/json",
@@ -43,6 +43,17 @@ function Room() {
                 }
                 const enterResponse = await fetch("/api/enter-room", body);
                 const enterResult = await enterResponse.json();
+
+                console.log(enterResult.room);
+                roomId = Number(enterResult.room);
+                body = {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${token}`
+                    },
+                    body: JSON.stringify({ room: Number(enterResult.room) })
+                }
 
                 if (!enterResponse.ok) {
                     throw new Error(enterResult.errors || "Failed to get room data");
