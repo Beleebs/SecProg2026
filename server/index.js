@@ -975,10 +975,11 @@ app.post('/api/fetch-user',
         }
     });
 
+
 app.post('/api/update-user',
     [
         [
-            body('id').isNumeric(),
+            body('id').isInt().toInt(), // fixes issue #4 with input validation, used to be isNumeric(), which doesn't work with passed strings.
             body('role').isString()
         ],
     ],
