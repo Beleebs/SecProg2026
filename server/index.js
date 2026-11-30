@@ -266,7 +266,7 @@ app.post('/api/get-room-connections', authenticateToken, async (req, res) => {
 app.post('/api/enter-room',
     [
         [
-            body('room').isNumeric(),
+            body('room').isInt().toInt(),
         ],
     ],
     authenticateToken,
@@ -281,13 +281,36 @@ app.post('/api/enter-room',
                 return res.status(400).json({errors: errors.array()});
             }
 
+            let roomNum = req.body.room;
+
+            //Check if user walk into room
+            const currentRoom = await pool.query(`select current_room_id
+                                                   from person_state u
+                                                   where u.user_id = $1`, [req.user['userId']]);
+
+            const roomsAdjacent = await pool.query(`SELECT room2_id FROM room_connection WHERE room1_id = $1`, [currentRoom.rows[0]['current_room_id']]);
+
+            let isAdj = false;
+            for(let i = 0; i < roomsAdjacent.rows.length; i++)
+            {
+                if(roomsAdjacent.rows[i]['room2_id'] === roomNum)
+                {
+                    isAdj = true;
+                    break;
+                }
+            }
+            if (!isAdj)
+            {
+                roomNum = currentRoom.rows[0]['current_room_id'];
+            }
+
             // Check if room is full
             const roomCapacity = await pool.query(`select count(*)
                                                    from person_state ps
-                                                   where ps.current_room_id = $1`, [req.body.room]);
+                                                   where ps.current_room_id = $1`, [roomNum]);
             const maxRoomCapacity = await pool.query(`select capacity
                                                       from rooms r
-                                                      where r.id = $1`, [req.body.room]);
+                                                      where r.id = $1`, [roomNum]);
 
             if (!(roomCapacity.rows[0]['count'] < maxRoomCapacity.rows[0]['capacity'])) {
                 await pool.query(`INSERT INTO audit_logs (actor_user_id, action_type, details)
@@ -300,7 +323,7 @@ app.post('/api/enter-room',
             //Check if user can access
             const roomPerms = await pool.query(`select employees_only
                                                 from rooms r
-                                                where r.id = $1`, [req.body.room]);
+                                                where r.id = $1`, [roomNum]);
             const getUserPerms = await pool.query(`select user_role
                                                    from users u
                                                    where u.id = $1`, [req.user['userId']]);
@@ -310,26 +333,32 @@ app.post('/api/enter-room',
                                   VALUES ($1, $2, $3)`, [req.user['userId'], '/api/enter-room', {
                     contents: 'Enployees Only', req: req.body
                 }]);
-                return res.status(400).json({errors: 'Enployees Only'});
                 return res.status(400).json({errors: 'Employees Only'});
             }
 
-
+            // Get Date and event id
             let today = new Date().toISOString().slice(0, 10);
             const event_id = await pool.query(`select ge.id
                                                from gallery_events ge
                                                where ge.room_id = $1
-                                                 and ge.event_date = $2`, [req.body.room, today]);
+                                                 and ge.event_date = $2`, [roomNum, today]);
             let images;
 
+            // Checks num of events and gets event for today. If no specific one scheduled gets default
             if (event_id.rows.length !== 0) {
                 images = await pool.query(`select a.id, a.image_path, a.art_name, a.art_description, a.artist
                                            from art a
                                            where a.event_id = $1`, [event_id.rows[0]['id']]);
-            } else {
+            }
+            else if (roomNum === 1)
+            {
+                images = {};
+            }
+            else
+            {
                 const default_event = await pool.query(`select ge.id
                                                         from gallery_events ge
-                                                        where ge.room_id = $1`, [req.body.room]);
+                                                        where ge.room_id = $1`, [roomNum]);
                 
                 // also need to check if there actually is an event
                 if (default_event.rows.length === 0) {
@@ -343,13 +372,20 @@ app.post('/api/enter-room',
                                            where a.event_id = $1`, [default_event.rows[0]['id']]);
             }
 
+            const result = await pool.query(`update person_state
+                              set current_room_id = $2
+                              where user_id = $1`, [req.user['userId'], roomNum]);
+
+            console.log(result);
+
             await pool.query(`INSERT INTO audit_logs (actor_user_id, action_type, details)
                               VALUES ($1, $2, $3)`, [req.user['userId'], '/api/enter-room', {
                 contents: images.rows, req: req.body
             }]);
 
             res.status(200).json({
-                contents: images.rows
+                contents: images.rows,
+                room: roomNum
             });
 
         } catch (error) {
@@ -606,7 +642,7 @@ app.post('/api/upload-event',
             const eventCount = await pool.query(`select count(*)
                                                  from gallery_events ge
                                                  where ge.event_date = $1
-                                                   and ge.room_id = $2`, [req.body.date, req.body.room_id]);
+                                                   and ge.room_id = $2`, [req.body.date, roomNum_id]);
 
             if (!(eventCount.rows[0]['count'] === '0')) {
                 return res.status(400).json({errors: "Event already in room and on date"});
