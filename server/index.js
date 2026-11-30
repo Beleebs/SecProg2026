@@ -7,6 +7,9 @@ import pg from 'pg';
 import jwt from 'jsonwebtoken'
 import multer from 'multer';
 import {unlink} from 'node:fs'
+import fs from 'file-system';
+import path from 'path';
+import {fileTypeFromFile} from 'file-type';
 
 const {Pool} = pg;
 // grab things from the env file
@@ -29,15 +32,57 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({extended: true}));
 
-const storage = multer.diskStorage({
-    destination: (req, file, callBack) => {
-        callBack(null, 'uploads')
-    },
-    filename: (req, file, callBack) => {
-        callBack(null, `${file.originalname}`)
-    }
-})
-let upload = multer({dest: '/data/images/'})
+
+const CONFIG = {
+    maxFileSize: 5 * 1024 * 1024,
+    maxFiles: 5,
+    allowedMimetypes: ["image/jpeg", "image/png"],
+    allowedExtensions: [".jpg", ".jpeg", ".png"],
+    uploadDir: "/data/images"
+};
+
+// Overrides are merged into CONFIG, so callers can pass only what changes
+function createUploadMiddleware(overrides = {}) {
+    const config = { ...CONFIG, ...overrides };
+
+    const fileFilter = (req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+
+        if (!config.allowedMimetypes.includes(file.mimetype)) {
+            return cb(new Error(`MIME type ${file.mimetype} not allowed`), false);
+        }
+
+        if (!config.allowedExtensions.includes(ext)) {
+            return cb(new Error(`Extension ${ext} not allowed`), false);
+        }
+
+        cb(null, true);
+    };
+
+    const storage = multer.diskStorage({
+        destination: (req, file, cb) => {
+            fs.mkdirSync(config.uploadDir, { recursive: true });
+            cb(null, config.uploadDir);
+        },
+        filename: (req, file, cb) => {
+            const safeName = path.basename(file.originalname)
+                .replace(/[^a-zA-Z0-9.-]/g, "_")
+                .substring(0, 100);
+            cb(null, `${Date.now()}-${safeName}`);
+        }
+    });
+
+    return multer({
+        storage,
+        limits: {
+            fileSize: config.maxFileSize,
+            files: config.maxFiles
+        },
+        fileFilter
+    });
+}
+
+const uploadMiddleware = createUploadMiddleware();
 
 async function authenticateToken(req, res, next) {
     const authHeader = req.headers.authorization;
@@ -686,7 +731,8 @@ app.post('/api/delete-event',
         }
     });
 
-app.post('/api/upload-image', upload.single('image'),
+app.post('/api/upload-image',
+    authenticateToken, uploadMiddleware.array("image", 1),
     [
         [
             body('event_id').isNumeric(),
@@ -695,9 +741,39 @@ app.post('/api/upload-image', upload.single('image'),
             body('artist').isString(),
             body('date').isString(),
         ],
-    ],
-    authenticateToken, async (req, res) => {
+    ], async (req, res) => {
         try {
+
+            const getUserPerms = await pool.query(`select user_role
+                                                   from users u
+                                                   where u.id = $1`, [req.user['userId']]);
+
+            let filename;
+            for (const f of req.files) {
+                if (!(getUserPerms.rows[0]['user_role'] === 'admin' || getUserPerms.rows[0]['user_role'] === 'employee')) {
+                    fs.unlinkSync(f.path);
+                    console.log("test");
+                    await pool.query(`INSERT INTO audit_logs (actor_user_id, action_type, details)
+                                  VALUES ($1, $2, $3)`, [req.user['userId'], '/api/upload-image', {
+                        contents: 'Employee Only Operation', req: req.body
+                    }]);
+                    return res.status(400).json({errors: 'Employee Only Operation'});
+                }
+
+                const detected = await fileTypeFromFile(f.path);
+                if (!detected || !CONFIG.allowedMimetypes.includes(detected.mime)) {
+                    fs.unlinkSync(f.path);
+                    await pool.query(`INSERT INTO audit_logs (actor_user_id, action_type, details)
+                                  VALUES ($1, $2, $3)`, [req.user['userId'], '/api/upload-image', {
+                        contents: `${f.originalname}: content not allowed`, errors: errors.array(), req: req.body
+                    }]);
+                    return res.status(415).json({ error: `${f.originalname}: content not allowed` });
+                }
+
+                filename = path.basename(f.filename)
+                    .replace(/[^a-zA-Z0-9.-]/g, "_")
+                    .substring(0, 100);
+            }
 
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -708,20 +784,11 @@ app.post('/api/upload-image', upload.single('image'),
                 return res.status(400).json({errors: errors.array()});
             }
 
-            const getUserPerms = await pool.query(`select user_role
-                                                   from users u
-                                                   where u.id = $1`, [req.user['userId']]);
-
-            if (!(getUserPerms.rows[0]['user_role'] === 'admin' || getUserPerms.rows[0]['user_role'] === 'employee')) {
-                return res.status(400).json({errors: 'Employee Only Operation'});
-            }
-
-
             const event = await pool.query(`insert into art (event_id, posted_by, image_path, art_name, art_description,
                                                              artist,
                                                              art_creation_date)
                                             values ($1, $2, $3, $4, $5, $6,
-                                                    $7)`, [req.body.event_id, req.user['userId'], req.file.filename, req.body.art_name,
+                                                    $7)`, [req.body.event_id, req.user['userId'], filename, req.body.art_name,
                 req.body.desc, req.body.artist, req.body.date]);
 
             res.status(200).json({
