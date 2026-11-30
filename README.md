@@ -20,6 +20,8 @@ This project measures our team's capability of incorporating secure programming 
 - Secrets management
 - Audit logging
 
+(Specifics on implemented mitigations in MITIGATIONS.md)
+
 ## Tech Stack
 
 Front-End:
