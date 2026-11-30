@@ -7,6 +7,7 @@ import pg from 'pg';
 import jwt from 'jsonwebtoken'
 import multer from 'multer';
 import {unlink} from 'node:fs'
+import rateLimit from 'express-rate-limit'
 import fs from 'file-system';
 import path from 'path';
 import {fileTypeFromFile} from 'file-type';
@@ -84,6 +85,20 @@ function createUploadMiddleware(overrides = {}) {
 
 const uploadMiddleware = createUploadMiddleware();
 
+// login rate limiting for issue 1
+// uses a 5 minute window, giving only 10 requests in each window
+const dbLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+        res.status(429).json({
+            errors: 'Too many requests, please try later.'
+        });
+    }
+});
+
 async function authenticateToken(req, res, next) {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -121,7 +136,7 @@ app.get('/api/me', authenticateToken, async (req, res) => {
     }
 });
 
-app.post('/api/db-register',
+app.post('/api/db-register', dbLimiter, 
     [
         [
             body('email').isEmail(),
@@ -179,7 +194,7 @@ app.post('/api/db-register',
         }
     });
 
-app.post('/api/db-login',
+app.post('/api/db-login', dbLimiter, 
     [
         [
             body('email').isEmail(),
